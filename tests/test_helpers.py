@@ -22,6 +22,7 @@ from custom_components.pakket_tracker.const import (
     CARRIER_NAME,
     CARRIER_REGISTERED_SUBJECTS,
     CARRIER_SENDERS,
+    CARRIER_TRACKING_PATTERNS,
     CARRIER_TRANSIT_SUBJECTS,
     CONF_CARRIERS,
     CONF_PRESET_VERSION,
@@ -726,3 +727,65 @@ def test_value_sensor_adopts_available_coordinator_state_on_add():
     sensor._attr_native_value = 2
     sensor._update_native_value()
     assert sensor.native_value == 2
+
+
+def test_gofo_alpha_prefixed_code_extracts_without_nearby_label():
+    # A real GOFO mail reads "Jouw pakket GFNL... is aangekomen..." with no
+    # tracking/parcel label near the code. The alpha prefix is self-identifying,
+    # so the digit-proximity guard must not skip it. Fictional code.
+    pattern = PRESET_CARRIERS["gofo"][CARRIER_TRACKING_PATTERNS]
+    assert (
+        _extract_tracking_code(
+            "jouw pakket gfnl00000000000000 is aangekomen in ons sorteercentrum",
+            pattern,
+        )
+        == "GFNL00000000000000"
+    )
+    # A bare numeric pattern without a label is still rejected (guard intact).
+    assert (
+        _extract_tracking_code(
+            "jouw pakket 00000000000000 komt eraan", [r"\b(\d{14})\b"]
+        )
+        is None
+    )
+
+
+def test_gofo_upcoming_delivery_counts_as_transit_not_delivered():
+    result = _classify_messages(
+        [
+            {
+                "uid": "1",
+                "senders": ["cs@nlconnect.gofo.com"],
+                "subject": "jouw pakket wordt binnenkort bezorgd",
+                "body": (
+                    "jouw pakket gfnl00000000000000 is aangekomen "
+                    "in ons sorteercentrum"
+                ),
+                "message_id": "gofo-1@example.com",
+                "timestamp": 1.0,
+            }
+        ],
+        {"gofo": PRESET_CARRIERS["gofo"]},
+    )["gofo"]
+
+    assert result["packages"] == 1
+    assert result["transit"] == 1
+    assert result["delivered"] == 0
+    assert result["parcels"][0]["barcode"] == "GFNL00000000000000"
+
+
+def test_preset_upgrade_adds_gofo_to_user_modified_config():
+    postnl = deepcopy(PRESET_CARRIERS["postnl"])
+    postnl[CARRIER_NAME] = "Mijn PostNL"
+    postnl[CARRIER_SENDERS] = ["custom@example.com"]
+    options = {CONF_CARRIERS: {"postnl": postnl}, CONF_PRESET_VERSION: 8}
+
+    upgraded = _upgrade_preset_options(options)
+
+    assert upgraded is not None
+    assert upgraded[CONF_PRESET_VERSION] == PRESET_VERSION
+    # User edits preserved, new gofo preset added.
+    assert upgraded[CONF_CARRIERS]["postnl"][CARRIER_NAME] == "Mijn PostNL"
+    assert "custom@example.com" in upgraded[CONF_CARRIERS]["postnl"][CARRIER_SENDERS]
+    assert "gofo" in upgraded[CONF_CARRIERS]
+    assert upgraded[CONF_CARRIERS]["gofo"][CARRIER_SENDERS] == ["@nlconnect.gofo.com"]
