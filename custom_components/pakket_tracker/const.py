@@ -428,15 +428,19 @@ PRESET_CARRIERS: dict[str, dict] = {
         # notificatiesubdomein; "@" matcht elk afzenderadres onder dat domein.
         CARRIER_SENDERS: ["@nlconnect.gofo.com"],
         CARRIER_REGISTERED_SUBJECTS: [],
-        # Bevestigd uit een echte GOFO-mail. "bezorgd" staat bewust NIET los in
-        # delivered, anders matcht "wordt binnenkort bezorgd" als bezorgd.
+        # Alleen de twee uit een echte GOFO-mail bevestigde transit-teksten.
+        # delivering/delivered/missed bewust nog leeg: _classify_messages()
+        # doorzoekt de hele mailtekst en geeft eindstatussen voorrang, dus een
+        # generieke term als "afgeleverd" zou een andere GOFO-mail onterecht als
+        # bezorgd kunnen tellen. Vul deze aan zodra er geanonimiseerde
+        # voorbeeldmails van die statussen zijn.
         CARRIER_TRANSIT_SUBJECTS: [
             "wordt binnenkort bezorgd",
             "aangekomen in ons sorteercentrum",
         ],
-        CARRIER_DELIVERING_SUBJECTS: ["wordt vandaag bezorgd", "voor de deur"],
-        CARRIER_DELIVERED_SUBJECTS: ["is bezorgd", "afgeleverd"],
-        CARRIER_MISSED_SUBJECTS: ["niet kunnen bezorgen", "bezorging mislukt"],
+        CARRIER_DELIVERING_SUBJECTS: [],
+        CARRIER_DELIVERED_SUBJECTS: [],
+        CARRIER_MISSED_SUBJECTS: [],
         # GOFO-nummers beginnen met CINL of GFNL gevolgd door 13-14 cijfers.
         CARRIER_TRACKING_PATTERNS: [r"\b((?:CINL|GFNL)\d{13,14})\b"],
         # Geen tracking_url: gofo.com documenteert de deep-link-parameter niet
