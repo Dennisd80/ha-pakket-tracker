@@ -47,7 +47,7 @@ MIN_IMAP_TIMEOUT = 10
 MAX_IMAP_TIMEOUT = 120
 MIN_SCAN_WINDOW_DAYS = 1
 MAX_SCAN_WINDOW_DAYS = 14
-PRESET_VERSION = 8
+PRESET_VERSION = 9
 
 # Persistente cache. De sleutel is entry-specifiek; UIDVALIDITY voorkomt dat
 # oude UID's na een mailbox-reset aan de verkeerde mail worden gekoppeld.
@@ -421,5 +421,31 @@ PRESET_CARRIERS: dict[str, dict] = {
         CARRIER_DELIVERED_SUBJECTS: ["pakket bezorgd", "pakket afgeleverd"],
         CARRIER_MISSED_SUBJECTS: ["niet kunnen bezorgen"],
         CARRIER_TRACKING_PATTERNS: [r"\b(FKS[A-Z0-9]{5,25})\b"],
+    },
+    "gofo": {
+        CARRIER_NAME: "GOFO",
+        # GOFO (voorheen Cirro Parcel) verstuurt statusmails vanaf het
+        # notificatiesubdomein; "@" matcht elk afzenderadres onder dat domein.
+        CARRIER_SENDERS: ["@nlconnect.gofo.com"],
+        CARRIER_REGISTERED_SUBJECTS: [],
+        # Alleen de twee uit een echte GOFO-mail bevestigde transit-teksten.
+        # delivering/delivered/missed bewust nog leeg: _classify_messages()
+        # doorzoekt de hele mailtekst en geeft eindstatussen voorrang, dus een
+        # generieke term als "afgeleverd" zou een andere GOFO-mail onterecht als
+        # bezorgd kunnen tellen. Vul deze aan zodra er geanonimiseerde
+        # voorbeeldmails van die statussen zijn.
+        CARRIER_TRANSIT_SUBJECTS: [
+            "wordt binnenkort bezorgd",
+            "aangekomen in ons sorteercentrum",
+        ],
+        CARRIER_DELIVERING_SUBJECTS: [],
+        CARRIER_DELIVERED_SUBJECTS: [],
+        CARRIER_MISSED_SUBJECTS: [],
+        # GOFO-nummers beginnen met CINL of GFNL gevolgd door 13-14 cijfers.
+        CARRIER_TRACKING_PATTERNS: [r"\b((?:CINL|GFNL)\d{13,14})\b"],
+        # Geen tracking_url: gofo.com documenteert de deep-link-parameter niet
+        # publiek, dus een geraden sjabloon zou een kapotte link kunnen tonen.
+        # Voeg er een toe zodra de echte link uit "Volg jouw pakket" bekend is.
+        CARRIER_TRACKING_URL: "",
     },
 }

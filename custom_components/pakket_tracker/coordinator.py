@@ -450,9 +450,11 @@ def _extract_tracking_code(
             continue
         if match:
             value = match.group(1) if match.lastindex else match.group(0)
-            # Broad numeric custom patterns need a nearby tracking label. This
+            # Only a bare all-digit match needs a nearby tracking label; this
             # prevents order numbers, dates and phone numbers becoming parcels.
-            if r"\d" in raw_pattern and not re.search(
+            # An alpha-prefixed code (GFNL, JJD, 3S, 1Z, ...) is self-identifying
+            # and must not be skipped just because the pattern contains \d.
+            if value.isdigit() and not re.search(
                 r"tracking|barcode|zending|shipment|parcel|trunkrsnummer|awb",
                 raw_pattern,
                 re.IGNORECASE,
@@ -568,7 +570,7 @@ def _extract_compiled_tracking_code(
     for raw_pattern, pattern in carrier_patterns:
         if match := pattern.search(text):
             value = match.group(1) if match.lastindex else match.group(0)
-            if r"\d" in raw_pattern and not re.search(
+            if value.isdigit() and not re.search(
                 r"tracking|barcode|zending|shipment|parcel|trunkrsnummer|awb",
                 raw_pattern,
                 re.IGNORECASE,
