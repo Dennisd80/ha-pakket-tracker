@@ -13,8 +13,9 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_info import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -72,7 +73,7 @@ async def async_setup_entry(
     coordinator = hass.data[DOMAIN][entry.entry_id]
     carriers: dict[str, dict] = entry.options.get(CONF_CARRIERS, {})
 
-    entities: list[PakketTrackerSensor] = []
+    entities: list[CoordinatorEntity] = []
     expected_unique_ids: set[str] = set()
     for carrier_id, rule in carriers.items():
         carrier_name = rule.get(CARRIER_NAME, carrier_id)
@@ -133,11 +134,68 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class PakketTrackerSensor(CoordinatorEntity, RestoreSensor):
-    """Eén statistiek (delivering/delivered/packages/missed) van één vervoerder."""
+class _PakketTrackerEntity(CoordinatorEntity):
+    """Gedeelde device-groepering voor alle Pakket Tracker-entiteiten."""
+
+    # Subklassen overschrijven dit waar het device-model afwijkt.
+    _device_model = "IMAP Pakket Monitor"
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._entry_id = entry.entry_id
+        self._username = entry.data.get(CONF_USERNAME, "")
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._entry_id)},
+            name=(
+                f"Pakket Tracker ({self._username})"
+                if self._username
+                else "Pakket Tracker NL"
+            ),
+            manufacturer="Pakket Tracker Community",
+            model=self._device_model,
+            sw_version=VERSION,
+        )
+
+
+class _PakketTrackerValueSensor(_PakketTrackerEntity, RestoreSensor):
+    """Telsensor die de laatste waarde bewaart tot de eerste scan klaar is.
+
+    De waarde wordt bijgewerkt in _handle_coordinator_update (de canonieke
+    CoordinatorEntity-manier), zodat native_value een zuivere property blijft
+    zonder neveneffecten.
+    """
 
     _attr_native_unit_of_measurement = "package(s)"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_value: int | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (sensor_data := await self.async_get_last_sensor_data()) is not None:
+            self._attr_native_value = sensor_data.native_value
+        # Neem een reeds beschikbare coördinatorwaarde direct over, zodat de
+        # herstelwaarde niet blijft hangen als er al een scan is geweest.
+        self._update_native_value()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._update_native_value()
+        super()._handle_coordinator_update()
+
+    def _update_native_value(self) -> None:
+        value = self._read_value()
+        if value is not None:
+            self._attr_native_value = value
+
+    def _read_value(self) -> int | None:
+        raise NotImplementedError
+
+
+class PakketTrackerSensor(_PakketTrackerValueSensor):
+    """Eén statistiek (delivering/delivered/packages/missed) van één vervoerder."""
 
     def __init__(
         self,
@@ -147,30 +205,18 @@ class PakketTrackerSensor(CoordinatorEntity, RestoreSensor):
         carrier_name: str,
         stat: str,
     ) -> None:
-        super().__init__(coordinator)
-        self._entry_id = entry.entry_id
-        self._username = entry.data.get(CONF_USERNAME, "")
+        super().__init__(coordinator, entry)
         self._carrier_id = carrier_id
         self._stat = stat
         self._attr_unique_id = f"{entry.entry_id}_{carrier_id}_{stat}"
         self._attr_name = f"{carrier_name} {STAT_LABELS[stat]}"
         self._attr_icon = ICONS.get(stat, "mdi:package")
 
-    async def async_added_to_hass(self) -> None:
-        """Herstel de vorige waarde totdat de eerste achtergrondscan klaar is."""
-        await super().async_added_to_hass()
-        if (sensor_data := await self.async_get_last_sensor_data()) is not None:
-            self._attr_native_value = sensor_data.native_value
-
-    @property
-    def native_value(self) -> int | None:
+    def _read_value(self) -> int | None:
         data = self.coordinator.data
         if data is None:
-            return getattr(self, "_attr_native_value", None)
-        value = data.get(self._carrier_id, {}).get(self._stat)
-        if value is not None:
-            self._attr_native_value = value
-        return getattr(self, "_attr_native_value", None)
+            return None
+        return data.get(self._carrier_id, {}).get(self._stat)
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
@@ -185,26 +231,11 @@ class PakketTrackerSensor(CoordinatorEntity, RestoreSensor):
             "consecutive_scan_failures": self.coordinator.consecutive_scan_failures,
         }
 
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {(DOMAIN, self._entry_id)},
-            "name": (
-                f"Pakket Tracker ({self._username})"
-                if self._username
-                else "Pakket Tracker NL"
-            ),
-            "manufacturer": "Pakket Tracker Community",
-            "model": "IMAP Pakket Monitor",
-            "sw_version": VERSION,
-        }
 
-
-class PakketTrackerSummarySensor(CoordinatorEntity, RestoreSensor):
+class PakketTrackerSummarySensor(_PakketTrackerValueSensor):
     """Eén centrale sensor over mail- en directe vervoerderbronnen."""
 
-    _attr_native_unit_of_measurement = "package(s)"
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    _device_model = "Unified Parcel Registry"
 
     def __init__(
         self,
@@ -214,29 +245,17 @@ class PakketTrackerSummarySensor(CoordinatorEntity, RestoreSensor):
         name: str,
         icon: str,
     ) -> None:
-        super().__init__(coordinator)
-        self._entry_id = entry.entry_id
-        self._username = entry.data.get(CONF_USERNAME, "")
+        super().__init__(coordinator, entry)
         self._summary_key = summary_key
         self._attr_unique_id = f"{entry.entry_id}_summary_{summary_key}"
         self._attr_name = name
         self._attr_icon = icon
 
-    async def async_added_to_hass(self) -> None:
-        """Herstel de vorige samenvatting tot de eerste scan gereed is."""
-        await super().async_added_to_hass()
-        if (sensor_data := await self.async_get_last_sensor_data()) is not None:
-            self._attr_native_value = sensor_data.native_value
-
-    @property
-    def native_value(self) -> int | None:
+    def _read_value(self) -> int | None:
         data = self.coordinator.data
         if data is None:
-            return getattr(self, "_attr_native_value", None)
-        value = data.get(SUMMARY_KEY, {}).get(self._summary_key)
-        if value is not None:
-            self._attr_native_value = value
-        return getattr(self, "_attr_native_value", None)
+            return None
+        return data.get(SUMMARY_KEY, {}).get(self._summary_key)
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
@@ -261,31 +280,16 @@ class PakketTrackerSummarySensor(CoordinatorEntity, RestoreSensor):
             attributes["delivery_statistics"] = summary.get("delivery_statistics", {})
         return attributes
 
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {(DOMAIN, self._entry_id)},
-            "name": (
-                f"Pakket Tracker ({self._username})"
-                if self._username
-                else "Pakket Tracker NL"
-            ),
-            "manufacturer": "Pakket Tracker Community",
-            "model": "Unified Parcel Registry",
-            "sw_version": VERSION,
-        }
 
-
-class PakketTrackerHealthSensor(CoordinatorEntity, SensorEntity):
+class PakketTrackerHealthSensor(_PakketTrackerEntity, SensorEntity):
     """Laat de huidige scanstatus zonder mailinhoud zien."""
 
     _attr_icon = "mdi:email-check-outline"
 
     def __init__(self, coordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, entry)
         self._attr_unique_id = f"{entry.entry_id}_scan_health"
         self._attr_name = "Pakket Tracker Mailbox status"
-        self._entry_id = entry.entry_id
 
     @property
     def available(self) -> bool:
@@ -308,21 +312,9 @@ class PakketTrackerHealthSensor(CoordinatorEntity, SensorEntity):
             "scan_timings_seconds": self.coordinator.scan_timings,
         }
 
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {(DOMAIN, self._entry_id)},
-            "name": "Pakket Tracker NL",
-            "manufacturer": "Pakket Tracker Community",
-            "model": "IMAP Pakket Monitor",
-            "sw_version": VERSION,
-        }
 
-
-class PakketTrackerDeliveryStatsSensor(CoordinatorEntity, RestoreSensor):
+class PakketTrackerDeliveryStatsSensor(_PakketTrackerValueSensor):
     """Persistente bezorgteller per vervoerder en periode."""
-
-    _attr_native_unit_of_measurement = "package(s)"
 
     def __init__(
         self,
@@ -334,9 +326,7 @@ class PakketTrackerDeliveryStatsSensor(CoordinatorEntity, RestoreSensor):
         label,
         unique_id=None,
     ):
-        super().__init__(coordinator)
-        self._entry_id = entry.entry_id
-        self._username = entry.data.get(CONF_USERNAME, "")
+        super().__init__(coordinator, entry)
         self._carrier_id = carrier_id
         self._period = period
         self._attr_unique_id = unique_id or f"{entry.entry_id}_{carrier_id}_{period}"
@@ -348,39 +338,17 @@ class PakketTrackerDeliveryStatsSensor(CoordinatorEntity, RestoreSensor):
             else SensorStateClass.MEASUREMENT
         )
 
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        if (sensor_data := await self.async_get_last_sensor_data()) is not None:
-            self._attr_native_value = sensor_data.native_value
-
-    @property
-    def native_value(self) -> int:
+    def _read_value(self) -> int:
         stats = (
             (self.coordinator.data or {})
             .get(SUMMARY_KEY, {})
             .get("delivery_statistics", {})
         )
-        value = stats.get(self._carrier_id, {}).get(self._period, 0)
-        self._attr_native_value = value
-        return value
+        return stats.get(self._carrier_id, {}).get(self._period, 0)
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
         return {
             "last_scan_success": self.coordinator.last_update_success,
             "scan_error": self.coordinator.last_scan_error,
-        }
-
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {(DOMAIN, self._entry_id)},
-            "name": (
-                f"Pakket Tracker ({self._username})"
-                if self._username
-                else "Pakket Tracker NL"
-            ),
-            "manufacturer": "Pakket Tracker Community",
-            "model": "IMAP Pakket Monitor",
-            "sw_version": VERSION,
         }
