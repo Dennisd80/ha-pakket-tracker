@@ -9,5 +9,5 @@
   "issue_tracker": "https://github.com/Dennisd80/ha-pakket-tracker/issues",
   "loggers": ["pakket_tracker"],
   "requirements": [],
-  "version": "0.8.4"
+  "version": "0.8.5"
 }
