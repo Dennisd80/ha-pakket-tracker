@@ -439,8 +439,9 @@ PRESET_CARRIERS: dict[str, dict] = {
         CARRIER_MISSED_SUBJECTS: ["niet kunnen bezorgen", "bezorging mislukt"],
         # GOFO-nummers beginnen met CINL of GFNL gevolgd door 13-14 cijfers.
         CARRIER_TRACKING_PATTERNS: [r"\b((?:CINL|GFNL)\d{13,14})\b"],
-        # Voorlopige volglink: gofo.com documenteert de deep-link-parameter niet
-        # publiek. Vervang door de echte link uit "Volg jouw pakket" indien nodig.
-        CARRIER_TRACKING_URL: "https://www.gofo.com/tracking?nums={code}",
+        # Geen tracking_url: gofo.com documenteert de deep-link-parameter niet
+        # publiek, dus een geraden sjabloon zou een kapotte link kunnen tonen.
+        # Voeg er een toe zodra de echte link uit "Volg jouw pakket" bekend is.
+        CARRIER_TRACKING_URL: "",
     },
 }
