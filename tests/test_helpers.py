@@ -27,6 +27,7 @@ from custom_components.pakket_tracker.const import (
     CONF_PRESET_VERSION,
     PRESET_CARRIERS,
     PRESET_VERSION,
+    SUMMARY_KEY,
 )
 from custom_components.pakket_tracker.coordinator import (
     PakketTrackerCoordinator,
@@ -41,6 +42,7 @@ from custom_components.pakket_tracker.coordinator import (
     _threading_diagnostics,
 )
 from custom_components.pakket_tracker.sensor import (
+    PakketTrackerDeliveryStatsSensor,
     PakketTrackerHealthSensor,
     PakketTrackerSensor,
     PakketTrackerSummarySensor,
@@ -680,3 +682,47 @@ def test_threading_diagnostics_only_returns_aggregate_counts():
             "thread_groups_with_multiple_tracking_codes": 1,
         }
     }
+
+
+def test_delivery_stats_keeps_restored_value_until_first_scan():
+    # Regression: before the first successful scan coordinator.data is None.
+    # A TOTAL_INCREASING counter must keep its restored value instead of being
+    # reset to 0 (which would show up as a statistics reset).
+    coordinator = Mock()
+    coordinator.data = None
+    entry = SimpleNamespace(entry_id="test-entry", data={})
+    sensor = PakketTrackerDeliveryStatsSensor(
+        coordinator, entry, "gofo", "GOFO", "delivered_total", "Bezorgd totaal"
+    )
+    sensor._attr_native_value = 7  # simulate the value restored on add
+
+    sensor._update_native_value()  # what async_added_to_hass() calls after restore
+    assert sensor.native_value == 7
+
+    # A successful scan then supplies the real counter.
+    coordinator.data = {
+        SUMMARY_KEY: {"delivery_statistics": {"gofo": {"delivered_total": 9}}}
+    }
+    sensor._update_native_value()
+    assert sensor.native_value == 9
+
+    # A scan that ran but reports no deliveries yields a genuine 0.
+    coordinator.data = {SUMMARY_KEY: {"delivery_statistics": {}}}
+    sensor._update_native_value()
+    assert sensor.native_value == 0
+
+
+def test_value_sensor_adopts_available_coordinator_state_on_add():
+    coordinator = Mock()
+    coordinator.data = {"gofo": {"packages": 3}}
+    entry = SimpleNamespace(entry_id="test-entry", data={})
+    sensor = PakketTrackerSensor(coordinator, entry, "gofo", "GOFO", "packages")
+
+    sensor._update_native_value()
+    assert sensor.native_value == 3
+
+    # And with no data yet, a previously restored value is preserved.
+    coordinator.data = None
+    sensor._attr_native_value = 2
+    sensor._update_native_value()
+    assert sensor.native_value == 2

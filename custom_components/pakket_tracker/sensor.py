@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_info import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -338,12 +338,14 @@ class PakketTrackerDeliveryStatsSensor(_PakketTrackerValueSensor):
             else SensorStateClass.MEASUREMENT
         )
 
-    def _read_value(self) -> int:
-        stats = (
-            (self.coordinator.data or {})
-            .get(SUMMARY_KEY, {})
-            .get("delivery_statistics", {})
-        )
+    def _read_value(self) -> int | None:
+        data = self.coordinator.data
+        if data is None:
+            # No successful scan yet: keep the restored value rather than
+            # resetting a TOTAL_INCREASING counter to 0 (which registers as a
+            # statistics reset). A genuine 0 is only emitted once a scan runs.
+            return None
+        stats = data.get(SUMMARY_KEY, {}).get("delivery_statistics", {})
         return stats.get(self._carrier_id, {}).get(self._period, 0)
 
     @property
